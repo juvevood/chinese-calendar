@@ -89,7 +89,7 @@ path = "src/main.rs"
 [dependencies]
 eframe = "0.29"
 egui = "0.29"
-egui-extras = "0.29"
+egui_extras = { version = "0.29", features = ["datepicker"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4", features = ["serde"] }
 icalendar = "0.7"

@@ -62,3 +62,50 @@ fn repeat_kind_round_trip() {
         assert_eq!(RepeatKind::from_str(k.as_str()).unwrap(), k);
     }
 }
+
+#[test]
+fn list_for_month_includes_none_repeat_in_its_month() {
+    let conn = fresh_conn();
+    let repo = EventRepo::new(&conn);
+    repo.create(&sample("a", "2026-06-15")).unwrap();
+    let list = repo.list_for_month(2026, 6).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].title, "a");
+}
+
+#[test]
+fn yearly_event_shows_in_every_year_same_month() {
+    let conn = fresh_conn();
+    let repo = EventRepo::new(&conn);
+    let mut e = sample("生日", "2020-03-10");
+    e.repeat_kind = RepeatKind::Yearly;
+    let id = repo.create(&e).unwrap();
+    let list = repo.list_for_month(2026, 3).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].title, "生日");
+    assert_eq!(list[0].date, NaiveDate::from_ymd_opt(2026, 3, 10).unwrap());
+    assert_eq!(list[0].id, Some(id)); // virtual clone preserves id
+}
+
+#[test]
+fn monthly_event_shows_in_query_month_when_day_exists() {
+    let conn = fresh_conn();
+    let repo = EventRepo::new(&conn);
+    let mut e = sample("发薪", "2026-01-15");
+    e.repeat_kind = RepeatKind::Monthly;
+    repo.create(&e).unwrap();
+    let list = repo.list_for_month(2026, 7).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].date, NaiveDate::from_ymd_opt(2026, 7, 15).unwrap());
+}
+
+#[test]
+fn monthly_event_skipped_when_day_does_not_exist_in_target_month() {
+    let conn = fresh_conn();
+    let repo = EventRepo::new(&conn);
+    let mut e = sample("月末", "2026-01-31");
+    e.repeat_kind = RepeatKind::Monthly;
+    repo.create(&e).unwrap();
+    let list = repo.list_for_month(2026, 2).unwrap(); // Feb has no 31
+    assert!(list.is_empty());
+}

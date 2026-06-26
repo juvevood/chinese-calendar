@@ -1,5 +1,5 @@
 use crate::error::{AppError, Result};
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use rusqlite::{Connection, Error as SqliteError, Row};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,5 +116,51 @@ impl<'a> EventRepo<'a> {
                 }
                 other => AppError::Db(other),
             })
+    }
+
+    pub fn list_for_month(&self, year: i32, month: u32) -> Result<Vec<Event>> {
+        let month_start = NaiveDate::from_ymd_opt(year, month, 1)
+            .ok_or_else(|| AppError::InvalidDate(format!("{}-{}", year, month)))?;
+        let (next_year, next_month) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+        let _next_month_start = NaiveDate::from_ymd_opt(next_year, next_month, 1)
+            .ok_or_else(|| AppError::InvalidDate(format!("{}-{}", next_year, next_month)))?;
+
+        let start_s = month_start.format("%Y-%m-%d").to_string();
+        let end_s = _next_month_start.format("%Y-%m-%d").to_string();
+
+        // Pull all events whose stored date is in this month, OR whose stored date is anywhere
+        // (for repeat expansion). Cheap filter: load events whose stored date <= end and which
+        // either have repeat_kind != 'none' OR fall in [start, end).
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, note, date, repeat_kind, created_at, updated_at
+             FROM events
+             WHERE date < ?1 AND (repeat_kind != 'none' OR date >= ?2)
+             ORDER BY date",
+        )?;
+        let mut out = Vec::new();
+        let rows = stmt.query_map(rusqlite::params![end_s, start_s], row_to_event)?;
+        for row in rows {
+            let mut e = row?;
+            match e.repeat_kind {
+                RepeatKind::None => out.push(e),
+                RepeatKind::Yearly => {
+                    let (_y, m, d) = (e.date.year(), e.date.month(), e.date.day());
+                    if m == month {
+                        if let Some(occ) = NaiveDate::from_ymd_opt(year, m, d) {
+                            e.date = occ;
+                            out.push(e);
+                        }
+                    }
+                }
+                RepeatKind::Monthly => {
+                    let d = e.date.day();
+                    if let Some(occ) = NaiveDate::from_ymd_opt(year, month, d) {
+                        e.date = occ;
+                        out.push(e);
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 }

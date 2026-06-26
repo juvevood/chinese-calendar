@@ -1,5 +1,4 @@
 use chinese_calendar::config::{data_dir, Config, ViewMode};
-use std::path::PathBuf;
 
 #[test]
 fn data_dir_is_under_app_name() {

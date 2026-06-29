@@ -83,7 +83,7 @@ impl App {
             },
             None => ViewState::today(),
         };
-        Ok(Self {
+        let app = Self {
             conn,
             db_path,
             config,
@@ -96,7 +96,19 @@ impl App {
             dialog: None,
             input_name: String::new(),
             input_url: String::new(),
-        })
+        };
+        // Kick off an initial fetch for the seeded 中国节假日 subscription
+        // (see data::init_schema) so the calendar is populated with ICS data
+        // before the user clicks anything. Failures are reported via the
+        // bottom status bar via AppMessage::FetchDone.
+        if let Some(id) = SubscriptionRepo::new(&app.conn)
+            .list()
+            .ok()
+            .and_then(|v| v.first().and_then(|s| s.id))
+        {
+            app.trigger_fetch(id);
+        }
+        Ok(app)
     }
 
     /// Spawn a background thread that fetches one subscription and reports

@@ -14,6 +14,14 @@ pub enum AppError {
     Config(String),
     #[error("invalid date: {0}")]
     InvalidDate(String),
+    #[error("eframe error: {0}")]
+    Eframe(String),
+}
+
+impl From<eframe::Error> for AppError {
+    fn from(e: eframe::Error) -> Self {
+        AppError::Eframe(e.to_string())
+    }
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;

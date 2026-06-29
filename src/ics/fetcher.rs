@@ -3,8 +3,10 @@ use crate::error::{AppError, Result};
 use rusqlite::Connection;
 use std::time::Instant;
 
-/// Object-safe trait for HTTP GET with optional `If-None-Match`.
-pub trait HttpFetch {
+/// Object-safe trait for HTTP GET with optional `If-None-Match`. Bounded by
+/// `Send + Sync` because `App::trigger_fetch` moves a `Box<dyn HttpFetch>`
+/// into a worker thread.
+pub trait HttpFetch: Send + Sync {
     fn get(&self, url: &str, etag: Option<&str>) -> Result<HttpResponse>;
 }
 

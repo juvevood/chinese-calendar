@@ -1,0 +1,214 @@
+//! Top-level eframe application: owns the DB connection, the config, the
+//! background fetch channel, and the current view/dialog state. UI modules
+//! (`crate::ui::*`) are decoupled — they take `&mut App` and a `Ui`/`Context`.
+
+use crate::config::{Config, ViewMode};
+use crate::data::event::Event;
+use crate::data::subscription::SubscriptionRepo;
+use crate::error::Result;
+use crate::ics::fetcher::{fetch_and_replace, FetchStats, HttpFetch, UreqHttpFetch};
+use chrono::{Datelike, Local, NaiveDate};
+use rusqlite::Connection;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender};
+
+/// Messages sent from background threads back to the UI thread.
+#[derive(Debug)]
+pub enum AppMessage {
+    FetchDone {
+        sub_id: i64,
+        result: std::result::Result<FetchStats, String>,
+    },
+}
+
+/// Application state owned by eframe for the lifetime of the window.
+pub struct App {
+    pub conn: Connection,
+    pub db_path: PathBuf,
+    pub config: Config,
+    pub http: Box<dyn HttpFetch>,
+    pub rx: Receiver<AppMessage>,
+    pub tx: Sender<AppMessage>,
+    pub view: ViewState,
+    pub status: String,
+    pub settings_open: bool,
+    pub dialog: Option<DialogState>,
+}
+
+/// What year/month is currently being viewed, plus the cell the user clicked.
+#[derive(Debug, Clone)]
+pub struct ViewState {
+    pub year: i32,
+    pub month: u32,
+    pub selected: Option<NaiveDate>,
+}
+
+impl ViewState {
+    pub fn today() -> Self {
+        let now = Local::now().date_naive();
+        Self {
+            year: now.year(),
+            month: now.month(),
+            selected: Some(now),
+        }
+    }
+}
+
+/// State for the create/edit event dialog.
+#[derive(Debug, Clone)]
+pub enum DialogState {
+    Create { draft: Event },
+    Edit { original_id: i64, draft: Event },
+}
+
+impl App {
+    pub fn new() -> Result<Self> {
+        let dir = crate::config::data_dir();
+        std::fs::create_dir_all(&dir)?;
+        let db_path = dir.join("db.sqlite");
+        let conn = Connection::open(&db_path)?;
+        crate::data::init_schema(&conn)?;
+        let config = crate::config::load().unwrap_or_default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let view = match config.last_viewed_date {
+            Some(d) => ViewState {
+                year: d.year(),
+                month: d.month(),
+                selected: Some(d),
+            },
+            None => ViewState::today(),
+        };
+        Ok(Self {
+            conn,
+            db_path,
+            config,
+            http: Box::new(UreqHttpFetch),
+            rx,
+            tx,
+            view,
+            status: String::new(),
+            settings_open: false,
+            dialog: None,
+        })
+    }
+
+    /// Spawn a background thread that fetches one subscription and reports
+    /// back via the channel. `Subscription::list` is re-read so the URL/etag
+    /// are fresh; the snapshot race against concurrent edits is acceptable
+    /// since there is no concurrent UI in single-user mode.
+    pub fn trigger_fetch(&self, sub_id: i64) {
+        let conn = Connection::open(&self.db_path).expect("reopen db");
+        let subs = SubscriptionRepo::new(&conn).list().expect("list subs");
+        let sub = match subs.into_iter().find(|s| s.id == Some(sub_id)) {
+            Some(s) => s,
+            None => return,
+        };
+        let http: Box<dyn HttpFetch> = Box::new(UreqHttpFetch);
+        let url = sub.url.clone();
+        let etag = sub.etag.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = fetch_and_replace(http, &conn, sub_id, &url, etag.as_deref())
+                .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::FetchDone { sub_id, result });
+        });
+    }
+
+    /// Drain any pending messages from the background thread and fold the
+    /// results into `status`. Called once per frame from `update`.
+    pub fn drain_messages(&mut self) {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                AppMessage::FetchDone { sub_id, result } => match result {
+                    Ok(stats) => {
+                        self.status =
+                            format!("订阅 #{} 同步完成: 新增 {} 条", sub_id, stats.inserted);
+                    }
+                    Err(e) => {
+                        self.status = format!("订阅 #{} 同步失败: {}", sub_id, e);
+                    }
+                },
+            }
+        }
+    }
+
+    /// Persist the user's current view selection so it survives restart.
+    /// Errors are intentionally swallowed — saving is a best-effort side
+    /// effect and shouldn't crash the UI.
+    pub fn save_config(&self) {
+        let mut cfg = self.config.clone();
+        cfg.last_viewed_date = self
+            .view
+            .selected
+            .or_else(|| NaiveDate::from_ymd_opt(self.view.year, self.view.month, 1));
+        cfg.current_view = self.config.current_view;
+        let _ = crate::config::save(&cfg);
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_messages();
+        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
+            egui::menu::bar(ui, |ui| {
+                if ui.button("上一月").clicked() {
+                    if self.view.month == 1 {
+                        self.view.month = 12;
+                        self.view.year -= 1;
+                    } else {
+                        self.view.month -= 1;
+                    }
+                }
+                if ui.button("下一月").clicked() {
+                    if self.view.month == 12 {
+                        self.view.month = 1;
+                        self.view.year += 1;
+                    } else {
+                        self.view.month += 1;
+                    }
+                }
+                if ui.button("今天").clicked() {
+                    let t = Local::now().date_naive();
+                    self.view.year = t.year();
+                    self.view.month = t.month();
+                    self.view.selected = Some(t);
+                }
+                ui.separator();
+                let label = if self.config.current_view == ViewMode::Month {
+                    "切换: 日视图"
+                } else {
+                    "切换: 月视图"
+                };
+                if ui.button(label).clicked() {
+                    self.config.current_view = match self.config.current_view {
+                        ViewMode::Month => ViewMode::Day,
+                        ViewMode::Day => ViewMode::Month,
+                    };
+                }
+                ui.separator();
+                if ui.button("设置").clicked() {
+                    self.settings_open = !self.settings_open;
+                }
+            });
+        });
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.label(&self.status);
+        });
+        if self.settings_open {
+            egui::SidePanel::right("settings").show(ctx, |ui| {
+                crate::ui::settings_panel::show(ui, self);
+            });
+        }
+        egui::CentralPanel::default().show(ctx, |ui| match self.config.current_view {
+            ViewMode::Month => crate::ui::month_view::show(ui, self),
+            ViewMode::Day => crate::ui::day_view::show(ui, self),
+        });
+        if let Some(dlg) = self.dialog.clone() {
+            crate::ui::event_dialog::show(ctx, self, dlg);
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_config();
+    }
+}

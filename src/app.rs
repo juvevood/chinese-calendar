@@ -33,6 +33,11 @@ pub struct App {
     pub status: String,
     pub settings_open: bool,
     pub dialog: Option<DialogState>,
+    /// Persistent buffers for the settings-panel "add subscription" form.
+    /// Local `String::new()` inside `show()` would reset every frame; egui
+    /// text inputs need backing state that survives frame rebuilds.
+    pub input_name: String,
+    pub input_url: String,
 }
 
 /// What year/month is currently being viewed, plus the cell the user clicked.
@@ -89,6 +94,8 @@ impl App {
             status: String::new(),
             settings_open: false,
             dialog: None,
+            input_name: String::new(),
+            input_url: String::new(),
         })
     }
 

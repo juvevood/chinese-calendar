@@ -115,6 +115,11 @@ impl App {
     /// back via the channel. `Subscription::list` is re-read so the URL/etag
     /// are fresh; the snapshot race against concurrent edits is acceptable
     /// since there is no concurrent UI in single-user mode.
+    ///
+    /// When the subscription has no `imported_events` yet (e.g. first run or
+    /// a stale etag left from a previous, incomplete fetch), the etag is
+    /// ignored so the server returns a fresh body. This keeps the day view's
+    /// "订阅事件" section populated across restarts.
     pub fn trigger_fetch(&self, sub_id: i64) {
         let conn = Connection::open(&self.db_path).expect("reopen db");
         let subs = SubscriptionRepo::new(&conn).list().expect("list subs");
@@ -122,9 +127,17 @@ impl App {
             Some(s) => s,
             None => return,
         };
+        let imported_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM imported_events WHERE subscription_id = ?1",
+                rusqlite::params![sub_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
         let http: Box<dyn HttpFetch> = Box::new(UreqHttpFetch);
         let url = sub.url.clone();
-        let etag = sub.etag.clone();
+        let stale_etag = imported_count == 0;
+        let etag = if stale_etag { None } else { sub.etag.clone() };
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let result = fetch_and_replace(http, &conn, sub_id, &url, etag.as_deref())

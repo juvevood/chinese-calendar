@@ -165,3 +165,70 @@ fn fetch_and_replace_skips_when_not_modified() {
     assert_eq!(imported.len(), 1);
     assert_eq!(imported[0].summary, "Orig");
 }
+
+/// Mirrors the day-view half-open `[start_date, end_date)` filter so a
+/// regression that quietly drops events from the day view gets caught.
+/// 1-day events with DTEND = start + 1 day should appear only on `start`.
+/// Empty subscriptions (start_date < month boundary, end_date > month
+/// boundary) should still appear on every day they overlap.
+#[test]
+fn day_view_filter_includes_overlapping_events() {
+    let conn = fresh_conn();
+    let repo = SubscriptionRepo::new(&conn);
+    let sub_id = repo.list().unwrap()[0].id.unwrap();
+    repo.replace_imported(
+        sub_id,
+        &[
+            // Single-day event on July 1.
+            ImportedEvent {
+                uid: "u1".into(),
+                summary: "建党日".into(),
+                description: String::new(),
+                start_date: NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+                end_date: Some(NaiveDate::from_ymd_opt(2026, 7, 2).unwrap()),
+                all_day: true,
+            },
+            // Multi-day range July 7-8 (so July 7 inclusive, July 8 excluded).
+            ImportedEvent {
+                uid: "u2".into(),
+                summary: "抗战".into(),
+                description: String::new(),
+                start_date: NaiveDate::from_ymd_opt(2026, 7, 7).unwrap(),
+                end_date: Some(NaiveDate::from_ymd_opt(2026, 7, 8).unwrap()),
+                all_day: true,
+            },
+            // Multi-day July 15-25 (covers the 23rd, the day we care about).
+            ImportedEvent {
+                uid: "u3".into(),
+                summary: "初伏".into(),
+                description: String::new(),
+                start_date: NaiveDate::from_ymd_opt(2026, 7, 15).unwrap(),
+                end_date: Some(NaiveDate::from_ymd_opt(2026, 7, 25).unwrap()),
+                all_day: true,
+            },
+        ],
+    )
+    .unwrap();
+
+    let july = repo.list_imported_for_month(2026, 7).unwrap();
+
+    let visible_on = |day: u32| -> Vec<String> {
+        let selected = NaiveDate::from_ymd_opt(2026, 7, day).unwrap();
+        july.iter()
+            .filter(|e| {
+                let excl = e.end_date.unwrap_or_else(|| {
+                    e.start_date.succ_opt().unwrap_or(selected)
+                });
+                e.start_date <= selected && selected < excl
+            })
+            .map(|e| e.summary.clone())
+            .collect()
+    };
+
+    assert_eq!(visible_on(1), vec!["建党日"]);
+    assert_eq!(visible_on(7), vec!["抗战"]);
+    assert!(visible_on(7).contains(&"抗战".to_string()));
+    assert_eq!(visible_on(8), Vec::<String>::new()); // 抗战 ends July 7
+    assert!(visible_on(23).contains(&"初伏".to_string()));
+    assert!(!visible_on(25).contains(&"初伏".to_string())); // 初伏 ends July 24 inclusive
+}

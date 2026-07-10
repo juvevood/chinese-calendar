@@ -8,6 +8,7 @@ use crate::data::subscription::SubscriptionRepo;
 use crate::error::Result;
 use crate::ics::fetcher::{fetch_and_replace, FetchStats, HttpFetch, UreqHttpFetch};
 use chrono::{Datelike, Local, NaiveDate};
+use egui::{Color32, RichText, Rounding};
 use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -97,16 +98,15 @@ impl App {
             input_name: String::new(),
             input_url: String::new(),
         };
-        // Kick off an initial fetch for the seeded 中国节假日 subscription
-        // (see data::init_schema) so the calendar is populated with ICS data
-        // before the user clicks anything. Failures are reported via the
-        // bottom status bar via AppMessage::FetchDone.
-        if let Some(id) = SubscriptionRepo::new(&app.conn)
-            .list()
-            .ok()
-            .and_then(|v| v.first().and_then(|s| s.id))
-        {
-            app.trigger_fetch(id);
+        // Kick off an initial fetch for all seeded subscriptions so the
+        // calendar is populated with ICS data before the user clicks anything.
+        // Failures are reported via the bottom status bar via AppMessage::FetchDone.
+        if let Ok(subs) = SubscriptionRepo::new(&app.conn).list() {
+            for s in &subs {
+                if let Some(id) = s.id {
+                    app.trigger_fetch(id);
+                }
+            }
         }
         Ok(app)
     }
@@ -181,61 +181,92 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_messages();
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
-                if ui.button("上一月").clicked() {
-                    if self.view.month == 1 {
-                        self.view.month = 12;
-                        self.view.year -= 1;
-                    } else {
-                        self.view.month -= 1;
+        let panel_frame = egui::Frame::none()
+            .fill(ctx.style().visuals.window_fill)
+            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .stroke(egui::Stroke::new(1.0_f32, ctx.style().visuals.widgets.noninteractive.bg_stroke.color));
+
+        egui::TopBottomPanel::top("menu")
+            .frame(panel_frame)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+
+                    // 1. Navigation group
+                    let btn_prev = egui::Button::new(RichText::new("◀").strong())
+                        .rounding(Rounding::same(6.0));
+                    if ui.add(btn_prev).on_hover_text("上一月").clicked() {
+                        if self.view.month == 1 {
+                            self.view.month = 12;
+                            self.view.year -= 1;
+                        } else {
+                            self.view.month -= 1;
+                        }
                     }
-                }
-                if ui.button("下一月").clicked() {
-                    if self.view.month == 12 {
-                        self.view.month = 1;
-                        self.view.year += 1;
-                    } else {
-                        self.view.month += 1;
+
+                    let btn_today = egui::Button::new(RichText::new("今天").strong())
+                        .fill(crate::theme::ACCENT_SOLAR_TERM.gamma_multiply(0.15))
+                        .rounding(Rounding::same(6.0));
+                    if ui.add(btn_today).on_hover_text("返回今天").clicked() {
+                        let t = Local::now().date_naive();
+                        self.view.year = t.year();
+                        self.view.month = t.month();
+                        self.view.selected = Some(t);
                     }
-                }
-                if ui.button("今天").clicked() {
-                    let t = Local::now().date_naive();
-                    self.view.year = t.year();
-                    self.view.month = t.month();
-                    self.view.selected = Some(t);
-                }
-                ui.separator();
-                let label = if self.config.current_view == ViewMode::Month {
-                    "切换: 日视图"
-                } else {
-                    "切换: 月视图"
-                };
-                if ui.button(label).clicked() {
-                    self.config.current_view = match self.config.current_view {
-                        ViewMode::Month => ViewMode::Day,
-                        ViewMode::Day => ViewMode::Month,
+
+                    let btn_next = egui::Button::new(RichText::new("▶").strong())
+                        .rounding(Rounding::same(6.0));
+                    if ui.add(btn_next).on_hover_text("下一月").clicked() {
+                        if self.view.month == 12 {
+                            self.view.month = 1;
+                            self.view.year += 1;
+                        } else {
+                            self.view.month += 1;
+                        }
+                    }
+
+                    ui.separator();
+
+                    // 2. View Mode toggle
+                    let is_month = self.config.current_view == ViewMode::Month;
+                    let toggle_label = if is_month { "📋 日视图" } else { "📅 月视图" };
+                    let btn_toggle = egui::Button::new(RichText::new(toggle_label).strong())
+                        .rounding(Rounding::same(6.0));
+                    if ui.add(btn_toggle).clicked() {
+                        self.config.current_view = match self.config.current_view {
+                            ViewMode::Month => ViewMode::Day,
+                            ViewMode::Day => ViewMode::Month,
+                        };
+                    }
+
+                    ui.separator();
+
+                    // 3. Theme Cycle button
+                    let (icon, tip) = match self.config.theme_pref {
+                        ThemePref::System => ("🖥 系统", "主题: 跟随系统"),
+                        ThemePref::Light => ("☀ 浅色", "主题: 浅色模式"),
+                        ThemePref::Dark => ("🌙 深色", "主题: 深色模式"),
                     };
-                }
-                ui.separator();
-                // Cycle theme preference and re-apply to the context. The
-                // emoji shows current state (🌙 dark, ☀ light, 🖥 system)
-                // so the button doubles as a status indicator.
-                let (icon, _tip) = match self.config.theme_pref {
-                    ThemePref::System => ("🖥", "跟随系统"),
-                    ThemePref::Light => ("☀", "浅色"),
-                    ThemePref::Dark => ("🌙", "深色"),
-                };
-                if ui.button(icon).on_hover_text("切换主题").clicked() {
-                    self.config.theme_pref = self.config.theme_pref.cycle();
-                    ctx.set_theme(egui::ThemePreference::from(self.config.theme_pref));
-                }
-                ui.separator();
-                if ui.button("设置").clicked() {
-                    self.settings_open = !self.settings_open;
-                }
+                    let btn_theme = egui::Button::new(RichText::new(icon).strong())
+                        .rounding(Rounding::same(6.0));
+                    if ui.add(btn_theme).on_hover_text(tip).clicked() {
+                        self.config.theme_pref = self.config.theme_pref.cycle();
+                        ctx.set_theme(egui::ThemePreference::from(self.config.theme_pref));
+                        crate::theme::apply(ctx);
+                    }
+
+                    ui.separator();
+
+                    // 4. Settings button
+                    let text_color = if self.settings_open { Color32::WHITE } else { ui.style().visuals.text_color() };
+                    let btn_settings = egui::Button::new(RichText::new("⚙ 设置").strong().color(text_color))
+                        .fill(if self.settings_open { crate::theme::ACCENT_SOLAR_TERM } else { ui.style().visuals.widgets.inactive.bg_fill })
+                        .rounding(Rounding::same(6.0));
+                    if ui.add(btn_settings).clicked() {
+                        self.settings_open = !self.settings_open;
+                    }
+                });
             });
-        });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.label(&self.status);
         });
@@ -248,8 +279,8 @@ impl eframe::App for App {
             ViewMode::Month => crate::ui::month_view::show(ui, self),
             ViewMode::Day => crate::ui::day_view::show(ui, self),
         });
-        if let Some(dlg) = self.dialog.clone() {
-            crate::ui::event_dialog::show(ctx, self, dlg);
+        if self.dialog.is_some() {
+            crate::ui::event_dialog::show(ctx, self);
         }
     }
 

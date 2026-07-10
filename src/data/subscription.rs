@@ -84,6 +84,22 @@ impl<'a> SubscriptionRepo<'a> {
     }
 
     pub fn delete(&self, id: i64) -> Result<()> {
+        // Prevent deletion of the default seeded subscriptions.
+        let is_default: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM subscriptions WHERE id = ? AND (
+                name IN ('中国节假日', '法定节假日与补班', '老黄历') OR
+                url IN ('https://yangh9.github.io/ChinaCalendar/calendar.ics',
+                        'https://cal.bboy.app/holiday.ics',
+                        'https://cal.bboy.app/almanac.ics')
+            ))",
+            rusqlite::params![id],
+            |r| r.get(0),
+        ).unwrap_or(false);
+
+        if is_default {
+            return Ok(());
+        }
+
         self.conn.execute("DELETE FROM subscriptions WHERE id = ?", rusqlite::params![id])?;
         Ok(())
     }

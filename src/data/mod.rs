@@ -45,12 +45,18 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
 
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM subscriptions", [], |r| r.get(0))?;
     if count == 0 {
-        let now = chrono::Utc::now().timestamp();
-        conn.execute(
-            "INSERT INTO subscriptions (name, url, last_fetch_at, etag) VALUES (?, ?, NULL, NULL)",
-            rusqlite::params!["中国节假日", "https://yangh9.github.io/ChinaCalendar/calendar.ics"],
-        )?;
-        let _ = now;
+        // Seed the three built-in subscriptions on first launch.
+        let defaults: &[(&str, &str)] = &[
+            ("中国节假日", "https://yangh9.github.io/ChinaCalendar/calendar.ics"),
+            ("法定节假日与补班", "https://cal.bboy.app/holiday.ics"),
+            ("老黄历", "https://cal.bboy.app/almanac.ics"),
+        ];
+        for (name, url) in defaults {
+            conn.execute(
+                "INSERT INTO subscriptions (name, url, last_fetch_at, etag) VALUES (?, ?, NULL, NULL)",
+                rusqlite::params![name, url],
+            )?;
+        }
     }
 
     Ok(())

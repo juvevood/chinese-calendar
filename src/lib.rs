@@ -24,6 +24,7 @@ pub fn run() -> Result<()> {
         "万年历",
         options,
         Box::new(|cc| {
+
             // Register a CJK-capable font before the first `update` so
             // Chinese characters render. See `crate::font` for path probing.
             crate::font::install_into(&cc.egui_ctx);

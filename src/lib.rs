@@ -2,6 +2,7 @@ pub mod app;
 pub mod config;
 pub mod data;
 pub mod error;
+pub mod font;
 pub mod ics;
 pub mod lunar;
 pub mod ui;
@@ -21,7 +22,12 @@ pub fn run() -> Result<()> {
     eframe::run_native(
         "万年历",
         options,
-        Box::new(|_cc| Ok(Box::new(app) as Box<dyn eframe::App>)),
+        Box::new(|cc| {
+            // Register a CJK-capable font before the first `update` so
+            // Chinese characters render. See `crate::font` for path probing.
+            crate::font::install_into(&cc.egui_ctx);
+            Ok(Box::new(app) as Box<dyn eframe::App>)
+        }),
     )?;
     Ok(())
 }

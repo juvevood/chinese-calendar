@@ -26,11 +26,20 @@ fn init_schema_seeds_default_subscription() {
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM subscriptions", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(count, 1);
-    let url: String = conn
-        .query_row("SELECT url FROM subscriptions LIMIT 1", [], |r| r.get(0))
-        .unwrap();
-    assert!(url.contains("ChinaCalendar"));
+    assert_eq!(count, 3);
+
+    // Verify all three default subscription URLs exist
+    let urls: Vec<String> = conn
+        .prepare("SELECT url FROM subscriptions ORDER BY url")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+
+    assert!(urls.iter().any(|u| u.contains("ChinaCalendar")));
+    assert!(urls.iter().any(|u| u.contains("holiday.ics")));
+    assert!(urls.iter().any(|u| u.contains("almanac.ics")));
 }
 
 #[test]
@@ -41,5 +50,5 @@ fn init_schema_is_idempotent() {
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM subscriptions", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(count, 3);
 }

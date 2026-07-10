@@ -55,7 +55,16 @@ fn replace_imported_replaces_not_appends() {
 fn delete_subscription_cascades_imported() {
     let conn = fresh_conn();
     let repo = SubscriptionRepo::new(&conn);
-    let sub_id = repo.list().unwrap()[0].id.unwrap();
+    // Create a custom subscription (since default ones are protected from deletion)
+    let sub_id = repo
+        .create(&Subscription {
+            id: None,
+            name: "custom_sub".into(),
+            url: "https://example.com/custom.ics".into(),
+            last_fetch_at: None,
+            etag: None,
+        })
+        .unwrap();
     repo.replace_imported(sub_id, &[ev("a", "A", "2026-06-01")]).unwrap();
     repo.delete(sub_id).unwrap();
     let all = repo.list_imported_for_month(2026, 6).unwrap();

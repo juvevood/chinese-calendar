@@ -1,6 +1,6 @@
 use chinese_calendar::ics::parser::parse_ics;
 
-const REAL_ICS: &str = include_str!("/tmp/real.ics");
+const REAL_ICS: &str = include_str!("fixtures/real.ics");
 
 #[test]
 fn smoke_real_yangh9() {

@@ -5,6 +5,7 @@ pub mod error;
 pub mod font;
 pub mod ics;
 pub mod lunar;
+pub mod theme;
 pub mod ui;
 
 use error::Result;
@@ -26,6 +27,11 @@ pub fn run() -> Result<()> {
             // Register a CJK-capable font before the first `update` so
             // Chinese characters render. See `crate::font` for path probing.
             crate::font::install_into(&cc.egui_ctx);
+            // Apply saved theme preference (System by default so first-
+            // launch users inherit OS dark/light automatically).
+            let pref: egui::ThemePreference = app.config.theme_pref.into();
+            cc.egui_ctx.set_theme(pref);
+            crate::theme::apply(&cc.egui_ctx);
             Ok(Box::new(app) as Box<dyn eframe::App>)
         }),
     )?;

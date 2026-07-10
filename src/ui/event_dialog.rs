@@ -28,17 +28,21 @@ pub fn show(ctx: &Context, app: &mut App, dlg: DialogState) {
         .resizable(false)
         .collapsible(false)
         .show(ctx, |ui| {
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("标题");
                 ui.text_edit_singleline(&mut draft.title);
             });
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("日期");
                 ui.add(egui_extras::DatePickerButton::new(&mut draft.date));
             });
+            ui.add_space(4.0);
             ui.label("备注");
             ui.text_edit_multiline(&mut draft.note);
 
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label("重复");
                 ui.radio_value(&mut draft.repeat_kind, RepeatKind::None, "无");
@@ -46,7 +50,9 @@ pub fn show(ctx: &Context, app: &mut App, dlg: DialogState) {
                 ui.radio_value(&mut draft.repeat_kind, RepeatKind::Monthly, "每月");
             });
 
-            ui.add_space(8.0);
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui.button("保存").clicked() {
                     save_clicked = true;

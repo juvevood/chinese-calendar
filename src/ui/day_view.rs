@@ -6,8 +6,9 @@
 use crate::app::{App, DialogState};
 use crate::data::event::{Event, EventRepo, RepeatKind};
 use crate::lunar::lunar_for_date;
+use crate::theme;
 use chrono::{Datelike, Local};
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 pub fn show(ui: &mut Ui, app: &mut App) {
     let selected = app
@@ -28,7 +29,7 @@ pub fn show(ui: &mut Ui, app: &mut App) {
     ));
     if let Some(t) = &lunar.solar_term {
         ui.label(
-            RichText::new(format!("节气: {}", t)).color(Color32::from_rgb(180, 50, 50)),
+            RichText::new(format!("节气: {}", t)).color(theme::ACCENT_SOLAR_TERM).strong(),
         );
     }
     ui.separator();

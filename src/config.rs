@@ -16,10 +16,50 @@ impl Default for ViewMode {
     }
 }
 
+/// Theme preference: follow the OS, force light, or force dark. The cycle
+/// button in the menu bar mutates this in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemePref {
+    System,
+    Light,
+    Dark,
+}
+
+impl Default for ThemePref {
+    fn default() -> Self {
+        // `None` in the on-disk JSON (`serde(default)`) starts as System
+        // so first-time users automatically inherit the OS's preference.
+        ThemePref::System
+    }
+}
+
+impl From<ThemePref> for egui::ThemePreference {
+    fn from(p: ThemePref) -> Self {
+        match p {
+            ThemePref::System => egui::ThemePreference::System,
+            ThemePref::Light => egui::ThemePreference::Light,
+            ThemePref::Dark => egui::ThemePreference::Dark,
+        }
+    }
+}
+
+impl ThemePref {
+    /// Cycle to the next value in the order System → Light → Dark → System.
+    pub fn cycle(self) -> Self {
+        match self {
+            ThemePref::System => ThemePref::Light,
+            ThemePref::Light => ThemePref::Dark,
+            ThemePref::Dark => ThemePref::System,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     pub last_viewed_date: Option<NaiveDate>,
     pub current_view: ViewMode,
+    #[serde(default)]
+    pub theme_pref: ThemePref,
 }
 
 impl Default for Config {
@@ -27,6 +67,7 @@ impl Default for Config {
         Self {
             last_viewed_date: None,
             current_view: ViewMode::Month,
+            theme_pref: ThemePref::default(),
         }
     }
 }

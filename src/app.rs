@@ -2,7 +2,7 @@
 //! background fetch channel, and the current view/dialog state. UI modules
 //! (`crate::ui::*`) are decoupled — they take `&mut App` and a `Ui`/`Context`.
 
-use crate::config::{Config, ViewMode};
+use crate::config::{Config, ThemePref, ViewMode};
 use crate::data::event::Event;
 use crate::data::subscription::SubscriptionRepo;
 use crate::error::Result;
@@ -203,6 +203,19 @@ impl eframe::App for App {
                         ViewMode::Month => ViewMode::Day,
                         ViewMode::Day => ViewMode::Month,
                     };
+                }
+                ui.separator();
+                // Cycle theme preference and re-apply to the context. The
+                // emoji shows current state (🌙 dark, ☀ light, 🖥 system)
+                // so the button doubles as a status indicator.
+                let (icon, _tip) = match self.config.theme_pref {
+                    ThemePref::System => ("🖥", "跟随系统"),
+                    ThemePref::Light => ("☀", "浅色"),
+                    ThemePref::Dark => ("🌙", "深色"),
+                };
+                if ui.button(icon).on_hover_text("切换主题").clicked() {
+                    self.config.theme_pref = self.config.theme_pref.cycle();
+                    ctx.set_theme(egui::ThemePreference::from(self.config.theme_pref));
                 }
                 ui.separator();
                 if ui.button("设置").clicked() {
